@@ -1,0 +1,31 @@
+# dependencies
+node_modules/
+
+# next build artifacts
+.next/
+out/
+
+# test artifacts
+test-results/
+playwright-report/
+coverage/
+
+# env files
+.env
+.env.*
+!.env.example
+
+# logs
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# typescript
+*.tsbuildinfo
+
+# OS/editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
