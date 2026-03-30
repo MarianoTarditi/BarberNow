@@ -1,8 +1,8 @@
-import { NextResponse } from "next/server";
+﻿import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { createBlock } from "@/src/application/admin/create-block";
-import { requireAdminAccess } from "@/src/infrastructure/http/admin-guard";
+import { requireAdminApiAccess } from "@/src/infrastructure/http/admin-guard";
 import { toErrorResponse } from "@/src/infrastructure/http/route-errors";
 import { getApplicationContext } from "@/src/lib/container";
 
@@ -15,7 +15,7 @@ const blockSchema = z.object({
 
 export async function POST(request: Request) {
   try {
-    requireAdminAccess(request);
+    await requireAdminApiAccess(request);
     const payload = blockSchema.parse(await request.json());
     const block = await createBlock(getApplicationContext(), payload);
 

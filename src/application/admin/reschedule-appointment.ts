@@ -72,10 +72,15 @@ export async function rescheduleAppointment(
     );
 
     try {
+      const now = context.clock().toISOString();
       await enqueueBookingNotification({
         repositories,
         appointment: updatedAppointment,
         kind: "booking-rescheduled",
+        now,
+        businessName: context.config.businessName,
+        supportChannel: context.config.supportChannel,
+        service,
       });
       await repositories.appointments.updateNotificationState(
         updatedAppointment.id,

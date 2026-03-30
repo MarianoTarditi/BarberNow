@@ -1,5 +1,5 @@
-import { BookingFlow } from "@/src/ui/booking/booking-flow";
+import { redirect } from "next/navigation";
 
 export default function BookPage() {
-  return <BookingFlow />;
+  redirect("/");
 }

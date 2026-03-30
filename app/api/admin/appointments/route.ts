@@ -1,9 +1,9 @@
-import { NextResponse } from "next/server";
+﻿import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { createAppointment } from "@/src/application/admin/create-appointment";
 import { listAppointments } from "@/src/application/admin/list-appointments";
-import { requireAdminAccess } from "@/src/infrastructure/http/admin-guard";
+import { requireAdminApiAccess } from "@/src/infrastructure/http/admin-guard";
 import { toErrorResponse } from "@/src/infrastructure/http/route-errors";
 import { getApplicationContext } from "@/src/lib/container";
 
@@ -17,7 +17,7 @@ const createAppointmentSchema = z.object({
 
 export async function GET(request: Request) {
   try {
-    requireAdminAccess(request);
+    await requireAdminApiAccess(request);
     const url = new URL(request.url);
     const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).parse(url.searchParams.get("date"));
     const result = await listAppointments(getApplicationContext(), date);
@@ -30,7 +30,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    requireAdminAccess(request);
+    await requireAdminApiAccess(request);
     const payload = createAppointmentSchema.parse(await request.json());
     const appointment = await createAppointment(getApplicationContext(), payload);
 

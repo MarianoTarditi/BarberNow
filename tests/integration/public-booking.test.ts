@@ -5,7 +5,7 @@ import { createAppointment } from "@/src/application/admin/create-appointment";
 import { createBlock } from "@/src/application/admin/create-block";
 import { rescheduleAppointment } from "@/src/application/admin/reschedule-appointment";
 import { createPublicBooking } from "@/src/application/booking/create-public-booking";
-import { AppError } from "@/src/application/errors";
+import { getFakeNotificationDeliveries } from "@/src/infrastructure/notifications/smtp-gateway";
 import { createTestContext } from "@/tests/helpers/create-test-context";
 
 describe("public booking integration", () => {
@@ -17,11 +17,25 @@ describe("public booking integration", () => {
       date: "2026-03-27",
       startTime: "09:00",
       customerName: "Juan Pérez",
-      customerContact: "juan@mail.com",
+      customerPhone: "+54 11 1234-5678",
+      customerEmail: "juan@mail.com",
+      observations: "",
     });
 
     expect(result.appointment.status).toBe("confirmed");
-    expect(result.notification.status).toBe("queued");
+    expect(result.notification.status).toBe("sent");
+    expect(result.appointment.customerPhone).toBe("+54 11 1234-5678");
+    expect(result.appointment.customerEmail).toBe("juan@mail.com");
+
+    const deliveries = getFakeNotificationDeliveries();
+    expect(deliveries).toHaveLength(1);
+    expect(deliveries[0]?.job.payload).toMatchObject({
+      businessName: "BarberNow",
+      supportChannel: "email",
+      serviceName: "Corte clásico",
+      serviceDurationMinutes: 30,
+      serviceReferencePrice: 12000,
+    });
   });
 
   it("rejects a concurrent collision on the same slot", async () => {
@@ -32,7 +46,9 @@ describe("public booking integration", () => {
       date: "2026-03-27",
       startTime: "09:00",
       customerName: "Juan Pérez",
-      customerContact: "juan@mail.com",
+      customerPhone: "+54 11 1234-5678",
+      customerEmail: "juan@mail.com",
+      observations: "",
     });
 
     await expect(
@@ -41,7 +57,9 @@ describe("public booking integration", () => {
         date: "2026-03-27",
         startTime: "09:00",
         customerName: "Ana Gómez",
-        customerContact: "ana@mail.com",
+        customerPhone: "+54 11 2222-3333",
+        customerEmail: "ana@mail.com",
+      observations: "",
       }),
     ).rejects.toMatchObject({
       code: "SLOT_UNAVAILABLE",
@@ -60,11 +78,45 @@ describe("public booking integration", () => {
       date: "2026-03-27",
       startTime: "09:00",
       customerName: "Juan Pérez",
-      customerContact: "juan@mail.com",
+      customerPhone: "+54 11 1234-5678",
+      customerEmail: "juan@mail.com",
+      observations: "",
     });
 
     expect(result.appointment.status).toBe("confirmed");
     expect(result.notification.status).toBe("pending");
+  });
+
+  it("requires phone and email separately", async () => {
+    const context = createTestContext();
+
+    await expect(
+      createPublicBooking(context, {
+        serviceId: "svc-corte-clasico",
+        date: "2026-03-27",
+        startTime: "09:00",
+        customerName: "Juan Pérez",
+        customerPhone: "",
+        customerEmail: "juan@mail.com",
+      observations: "",
+      }),
+    ).rejects.toMatchObject({
+      code: "VALIDATION_ERROR",
+    });
+
+    await expect(
+      createPublicBooking(context, {
+        serviceId: "svc-corte-clasico",
+        date: "2026-03-27",
+        startTime: "09:00",
+        customerName: "Juan Pérez",
+        customerPhone: "+54 11 1234-5678",
+        customerEmail: "mail-invalido",
+      observations: "",
+      }),
+    ).rejects.toMatchObject({
+      code: "VALIDATION_ERROR",
+    });
   });
 
   it("prevents rescheduling into blocked or occupied slots", async () => {
@@ -125,7 +177,9 @@ describe("public booking integration", () => {
       date: "2026-03-27",
       startTime: "10:00",
       customerName: "Nuevo Cliente",
-      customerContact: "nuevo@mail.com",
+      customerPhone: "+54 11 4444-5555",
+      customerEmail: "nuevo@mail.com",
+      observations: "",
     });
 
     expect(result.appointment.status).toBe("confirmed");

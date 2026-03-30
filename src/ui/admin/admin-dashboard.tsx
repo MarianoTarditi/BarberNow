@@ -1,7 +1,7 @@
-"use client";
+﻿"use client";
 
-import type { FormEvent } from "react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
 
 import { DAY_OF_WEEK, formatCurrency } from "@/src/domain/booking/value-objects";
 import { Card } from "@/src/ui/shared/card";
@@ -21,19 +21,10 @@ type Appointment = {
   id: string;
   serviceId: string;
   customerName: string;
-  customerContact: string;
+  customerPhone: string;
   startsAt: string;
   endsAt: string;
   status: "confirmed" | "cancelled";
-  source: "public" | "admin";
-  notificationState: string;
-};
-
-type BlockedPeriod = {
-  id: string;
-  startsAt: string;
-  endsAt: string;
-  reason: string;
 };
 
 type WorkingHours = {
@@ -46,7 +37,6 @@ type WorkingHours = {
 
 type AgendaPayload = {
   appointments: Appointment[];
-  blockedPeriods: BlockedPeriod[];
   services: Service[];
   workingHours: WorkingHours[];
   timezone: string;
@@ -62,6 +52,19 @@ function getToday() {
   }).format(new Date());
 }
 
+function formatSelectedDate(date: string) {
+  if (date === getToday()) {
+    return "hoy";
+  }
+
+  return new Intl.DateTimeFormat("es-AR", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "America/Argentina/Buenos_Aires",
+  }).format(new Date(`${date}T12:00:00`));
+}
+
 function dayLabel(day: WorkingHours["dayOfWeek"]) {
   return {
     sunday: "Domingo",
@@ -75,22 +78,19 @@ function dayLabel(day: WorkingHours["dayOfWeek"]) {
 }
 
 export function AdminDashboard() {
+  const router = useRouter();
   const [date, setDate] = useState(getToday());
-  const [token, setToken] = useState("");
   const [agenda, setAgenda] = useState<AgendaPayload | null>(null);
   const [banner, setBanner] = useState<Banner>(null);
   const [loading, setLoading] = useState(true);
   const [workingHoursDraft, setWorkingHoursDraft] = useState<WorkingHours[]>([]);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [savingService, setSavingService] = useState(false);
+  const [deletingServiceId, setDeletingServiceId] = useState<string | null>(null);
+  const [editingServiceId, setEditingServiceId] = useState<string | null>(null);
+  const selectedDateLabel = formatSelectedDate(date);
 
-  const [customerName, setCustomerName] = useState("");
-  const [customerContact, setCustomerContact] = useState("");
-  const [serviceId, setServiceId] = useState("");
-  const [startTime, setStartTime] = useState("09:00");
-  const [blockStart, setBlockStart] = useState("13:00");
-  const [blockEnd, setBlockEnd] = useState("14:00");
-  const [blockReason, setBlockReason] = useState("Almuerzo / pausa");
   const [newService, setNewService] = useState({
-    id: "",
     name: "",
     description: "",
     durationMinutes: 45,
@@ -103,9 +103,14 @@ export function AdminDashboard() {
 
     try {
       const response = await fetch(`/api/admin/appointments?date=${date}`, {
-        headers: token ? { "x-admin-token": token } : {},
+        credentials: "same-origin",
       });
       const payload = (await response.json()) as AgendaPayload & { error?: string };
+
+      if (response.status === 401) {
+        router.replace("/admin/login");
+        return;
+      }
 
       if (!response.ok) {
         throw new Error(payload.error ?? "No pude cargar la agenda.");
@@ -113,7 +118,6 @@ export function AdminDashboard() {
 
       setAgenda(payload);
       setWorkingHoursDraft(payload.workingHours);
-      setServiceId((current) => current || payload.services[0]?.id || "");
     } catch (error) {
       setBanner({
         tone: "danger",
@@ -127,7 +131,6 @@ export function AdminDashboard() {
 
   useEffect(() => {
     void fetchAgenda();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [date]);
 
   const servicesById = useMemo(
@@ -138,12 +141,15 @@ export function AdminDashboard() {
   async function requestJson(url: string, init?: RequestInit) {
     const response = await fetch(url, {
       ...init,
-      headers: {
-        ...(init?.headers ?? {}),
-        ...(token ? { "x-admin-token": token } : {}),
-      },
+      credentials: "same-origin",
+      headers: init?.headers,
     });
     const payload = (await response.json()) as { error?: string };
+
+    if (response.status === 401) {
+      router.replace("/admin/login");
+      throw new Error("Tu sesión venció. Volvé a iniciar sesión.");
+    }
 
     if (!response.ok) {
       throw new Error(payload.error ?? "Operación inválida.");
@@ -152,36 +158,30 @@ export function AdminDashboard() {
     return payload;
   }
 
-  async function handleCreateAppointment(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function handleLogout() {
+    setLoggingOut(true);
 
     try {
-      await requestJson("/api/admin/appointments", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          serviceId,
-          date,
-          startTime,
-          customerName,
-          customerContact,
-        }),
+      await fetch("/api/admin/session", {
+        method: "DELETE",
+        credentials: "same-origin",
       });
-      setCustomerName("");
-      setCustomerContact("");
-      setBanner({
-        tone: "success",
-        title: "Turno creado",
-        description: "La agenda se actualizó sin solapamientos.",
-      });
-      await fetchAgenda();
-    } catch (error) {
-      setBanner({
-        tone: "danger",
-        title: "No pude crear el turno",
-        description: error instanceof Error ? error.message : "Intentá de nuevo.",
-      });
+      router.replace("/admin/login");
+      router.refresh();
+    } finally {
+      setLoggingOut(false);
     }
+  }
+
+  function resetServiceForm() {
+    setEditingServiceId(null);
+    setNewService({
+      name: "",
+      description: "",
+      durationMinutes: 45,
+      referencePrice: 12000,
+      enabled: true,
+    });
   }
 
   async function handleCancel(appointmentId: string) {
@@ -202,61 +202,6 @@ export function AdminDashboard() {
         tone: "danger",
         title: "No pude cancelar",
         description: error instanceof Error ? error.message : "Intentá de nuevo.",
-      });
-    }
-  }
-
-  async function handleReschedule(appointmentId: string, newStartTime: string) {
-    try {
-      await requestJson(`/api/admin/appointments/${appointmentId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "reschedule",
-          date,
-          startTime: newStartTime,
-        }),
-      });
-      setBanner({
-        tone: "success",
-        title: "Turno reprogramado",
-        description: "La agenda quedó consistente.",
-      });
-      await fetchAgenda();
-    } catch (error) {
-      setBanner({
-        tone: "danger",
-        title: "No pude reprogramar",
-        description: error instanceof Error ? error.message : "Intentá de nuevo.",
-      });
-    }
-  }
-
-  async function handleCreateBlock(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-
-    try {
-      await requestJson("/api/admin/blocks", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          date,
-          startTime: blockStart,
-          endTime: blockEnd,
-          reason: blockReason,
-        }),
-      });
-      setBanner({
-        tone: "success",
-        title: "Bloqueo creado",
-        description: "Ese rango ya no se ofrece al público.",
-      });
-      await fetchAgenda();
-    } catch (error) {
-      setBanner({
-        tone: "danger",
-        title: "No pude bloquear ese rango",
-        description: error instanceof Error ? error.message : "Intentá con otro horario.",
       });
     }
   }
@@ -287,8 +232,12 @@ export function AdminDashboard() {
     event.preventDefault();
 
     try {
-      const targetId = newService.id.trim() || "nuevo";
-      await requestJson(`/api/admin/services/${targetId}`, {
+      setSavingService(true);
+      const servicePath = editingServiceId
+        ? `/api/admin/services/${editingServiceId}`
+        : "/api/admin/services/nuevo";
+
+      await requestJson(servicePath, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -299,18 +248,13 @@ export function AdminDashboard() {
           enabled: newService.enabled,
         }),
       });
-      setNewService({
-        id: "",
-        name: "",
-        description: "",
-        durationMinutes: 45,
-        referencePrice: 12000,
-        enabled: true,
-      });
+      resetServiceForm();
       setBanner({
         tone: "success",
-        title: "Servicio guardado",
-        description: "La oferta pública quedó actualizada.",
+        title: editingServiceId ? "Servicio actualizado" : "Servicio guardado",
+        description: editingServiceId
+          ? "Los cambios ya impactan en agenda y booking."
+          : "La oferta pública quedó actualizada.",
       });
       await fetchAgenda();
     } catch (error) {
@@ -319,29 +263,71 @@ export function AdminDashboard() {
         title: "No pude guardar el servicio",
         description: error instanceof Error ? error.message : "Intentá de nuevo.",
       });
+    } finally {
+      setSavingService(false);
+    }
+  }
+
+  function handleEditService(service: Service) {
+    setEditingServiceId(service.id);
+    setNewService({
+      name: service.name,
+      description: service.description,
+      durationMinutes: service.durationMinutes,
+      referencePrice: service.referencePrice,
+      enabled: service.enabled,
+    });
+  }
+
+  async function handleDeleteService(service: Service) {
+    try {
+      setDeletingServiceId(service.id);
+      await requestJson(`/api/admin/services/${service.id}`, {
+        method: "DELETE",
+      });
+
+      if (editingServiceId === service.id) {
+        resetServiceForm();
+      }
+
+      setBanner({
+        tone: "warning",
+        title: "Servicio eliminado",
+        description: "La oferta disponible quedó actualizada.",
+      });
+      try {
+        await fetchAgenda();
+      } catch (error) {
+        setBanner({
+          tone: "warning",
+          title: "Servicio eliminado",
+          description:
+            error instanceof Error
+              ? `Borrado OK, pero no pude refrescar la agenda: ${error.message}`
+              : "Borrado OK, pero no pude refrescar la agenda. Recargá la vista para ver los cambios.",
+        });
+      }
+    } catch (error) {
+      setBanner({
+        tone: "danger",
+        title: "No pude borrar el servicio",
+        description: error instanceof Error ? error.message : "Intentá de nuevo.",
+      });
+    } finally {
+      setDeletingServiceId(null);
     }
   }
 
   return (
-    <div className="stack">
+    <div className="stack admin-dashboard">
       <section className="section-heading">
         <div>
           <p className="eyebrow">Panel operativo</p>
           <h2>Agenda del día</h2>
         </div>
         <div className="inline-form">
-          <Field label="Fecha">
-            <input type="date" value={date} onChange={(event) => setDate(event.target.value)} />
-          </Field>
-          <Field label="Token admin" hint="Si ADMIN_API_TOKEN está vacío, no hace falta.">
-            <input
-              value={token}
-              onChange={(event) => setToken(event.target.value)}
-              placeholder="x-admin-token"
-            />
-          </Field>
-          <button className="button button--secondary" type="button" onClick={() => void fetchAgenda()}>
-            Recargar
+          <button className="button button--danger button--compact" type="button" onClick={() => void handleLogout()} disabled={loggingOut}>
+            {loggingOut ? "Cerrando..." : "Cerrar sesión"}
           </button>
         </div>
       </section>
@@ -355,127 +341,52 @@ export function AdminDashboard() {
       ) : null}
 
       <div className="grid grid--two">
-        <div className="stack">
+        <div className="stack" style={{ gridColumn: "1 / -1" }}>
           <Card>
             <div className="section-heading">
               <h3>Turnos confirmados</h3>
               <span className="pill">{agenda?.appointments.length ?? 0}</span>
             </div>
+            <div className="inline-form">
+              <Field label="Fecha">
+                <input type="date" value={date} onChange={(event) => setDate(event.target.value)} />
+              </Field>
+            </div>
             {loading ? <p className="muted">Cargando agenda...</p> : null}
-            <ul className="list">
-              {(agenda?.appointments ?? []).map((appointment) => {
-                const service = servicesById[appointment.serviceId];
-                const timeValue = appointment.startsAt.slice(11, 16);
+            {(agenda?.appointments ?? []).length === 0 && !loading ? (
+              <p className="muted">
+                No hay turnos confirmados para {selectedDateLabel}.
+              </p>
+            ) : (
+              <ul className="list appointment-list">
+                {(agenda?.appointments ?? []).map((appointment) => {
+                  const service = servicesById[appointment.serviceId];
+                  const timeValue = appointment.startsAt.slice(11, 16);
 
-                return (
-                  <li key={appointment.id} className="appointment">
-                    <div className="stack">
-                      <strong>{appointment.customerName}</strong>
-                      <div className="appointment__meta">
-                        <span>{service?.name ?? appointment.serviceId}</span>
-                        <span>{timeValue}</span>
-                        <span>{appointment.customerContact}</span>
-                        <span>{appointment.source}</span>
-                        <span>{appointment.notificationState}</span>
+                  return (
+                    <li key={appointment.id} className="appointment">
+                      <div className="stack">
+                        <strong>{appointment.customerName}</strong>
+                        <div className="appointment__meta">
+                          <strong>{service?.name ?? appointment.serviceId}</strong>
+                          <strong>{timeValue}</strong>
+                          <span>{appointment.customerPhone}</span>
+                        </div>
                       </div>
-                    </div>
-                    <div className="inline-form">
-                      <input
-                        type="time"
-                        defaultValue={timeValue}
-                        onBlur={(event) => {
-                          const value = event.target.value;
-                          if (value && value !== timeValue) {
-                            void handleReschedule(appointment.id, value);
-                          }
-                        }}
-                      />
-                      <button
-                        className="button button--danger"
-                        type="button"
-                        onClick={() => void handleCancel(appointment.id)}
-                      >
-                        Cancelar
-                      </button>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          </Card>
-
-          <Card>
-            <div className="section-heading">
-              <h3>Bloqueos del día</h3>
-              <span className="pill">{agenda?.blockedPeriods.length ?? 0}</span>
-            </div>
-            <ul className="list">
-              {(agenda?.blockedPeriods ?? []).map((block) => (
-                <li key={block.id} className="appointment">
-                  <strong>{block.reason}</strong>
-                  <div className="appointment__meta">
-                    <span>{block.startsAt.slice(11, 16)}</span>
-                    <span>{block.endsAt.slice(11, 16)}</span>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </Card>
-        </div>
-
-        <div className="stack">
-          <Card>
-            <div className="section-heading">
-              <h3>Crear turno manual</h3>
-              <span className="pill">{agenda?.timezone ?? "TZ"}</span>
-            </div>
-            <form className="stack" onSubmit={handleCreateAppointment}>
-              <Field label="Cliente">
-                <input value={customerName} onChange={(event) => setCustomerName(event.target.value)} />
-              </Field>
-              <Field label="Contacto">
-                <input
-                  value={customerContact}
-                  onChange={(event) => setCustomerContact(event.target.value)}
-                />
-              </Field>
-              <Field label="Servicio">
-                <select value={serviceId} onChange={(event) => setServiceId(event.target.value)}>
-                  {(agenda?.services ?? []).map((service) => (
-                    <option key={service.id} value={service.id}>
-                      {service.name} · {service.durationMinutes} min
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Hora">
-                <input type="time" value={startTime} onChange={(event) => setStartTime(event.target.value)} />
-              </Field>
-              <button className="button" type="submit">
-                Crear turno
-              </button>
-            </form>
-          </Card>
-
-          <Card>
-            <div className="section-heading">
-              <h3>Bloquear rango</h3>
-              <span className="pill">No pisa turnos</span>
-            </div>
-            <form className="stack" onSubmit={handleCreateBlock}>
-              <Field label="Desde">
-                <input type="time" value={blockStart} onChange={(event) => setBlockStart(event.target.value)} />
-              </Field>
-              <Field label="Hasta">
-                <input type="time" value={blockEnd} onChange={(event) => setBlockEnd(event.target.value)} />
-              </Field>
-              <Field label="Motivo">
-                <input value={blockReason} onChange={(event) => setBlockReason(event.target.value)} />
-              </Field>
-              <button className="button button--secondary" type="submit">
-                Crear bloqueo
-              </button>
-            </form>
+                      <div className="inline-form appointment__actions">
+                        <button
+                          className="button button--compact button--danger"
+                          type="button"
+                          onClick={() => void handleCancel(appointment.id)}
+                        >
+                          Cancelar
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
           </Card>
         </div>
       </div>
@@ -486,31 +397,48 @@ export function AdminDashboard() {
             <h3>Servicios</h3>
             <span className="pill">{agenda?.services.length ?? 0}</span>
           </div>
-          <div className="stack">
+          <div className="stack admin-services-scroll">
             {(agenda?.services ?? []).map((service) => (
               <div key={service.id} className="appointment">
-                <div>
+                <div className="stack">
                   <strong>{service.name}</strong>
-                  <div className="appointment__meta">
+                  <span className="muted">{service.description || "Sin descripción."}</span>
+                  <div className="appointment__meta appointment__meta--service">
                     <span>{service.durationMinutes} min</span>
                     <span>{formatCurrency(service.referencePrice)}</span>
                     <span>{service.enabled ? "Activo" : "Oculto"}</span>
                   </div>
+                </div>
+                <div className="inline-form">
+                  <button
+                    className="button button--secondary button--compact"
+                    type="button"
+                    onClick={() => handleEditService(service)}
+                  >
+                    Editar
+                  </button>
+                  <button
+                    className="button button--danger button--compact"
+                    type="button"
+                    onClick={() => void handleDeleteService(service)}
+                    disabled={deletingServiceId === service.id}
+                  >
+                    {deletingServiceId === service.id ? "Borrando..." : "Borrar"}
+                  </button>
                 </div>
               </div>
             ))}
           </div>
 
           <form className="stack" onSubmit={handleSaveService}>
-            <Field label="ID opcional">
-              <input
-                value={newService.id}
-                onChange={(event) =>
-                  setNewService((current) => ({ ...current, id: event.target.value }))
-                }
-                placeholder="nuevo"
-              />
-            </Field>
+            <div className="section-heading section-heading--compact">
+              <h4>{editingServiceId ? "Editar servicio" : "Nuevo servicio"}</h4>
+              {editingServiceId ? (
+                <button className="button button--secondary" type="button" onClick={resetServiceForm}>
+                  Cancelar edición
+                </button>
+              ) : null}
+            </div>
             <Field label="Nombre">
               <input
                 value={newService.name}
@@ -571,10 +499,10 @@ export function AdminDashboard() {
                   }))
                 }
               />
-              <span>Mostrar en booking público</span>
+              <span>Mostrar en reservas públicas</span>
             </label>
-            <button className="button" type="submit">
-              Guardar servicio
+            <button className="button" type="submit" disabled={savingService}>
+              {savingService ? "Guardando..." : editingServiceId ? "Actualizar servicio" : "Guardar servicio"}
             </button>
           </form>
         </Card>
@@ -582,74 +510,84 @@ export function AdminDashboard() {
         <Card>
           <div className="section-heading">
             <h3>Horarios laborales</h3>
-            <button className="button button--secondary" type="button" onClick={() => void handleSaveWorkingHours()}>
-              Guardar horarios
-            </button>
           </div>
-          <table className="table">
-            <thead>
-              <tr>
-                <th>Día</th>
-                <th>Activo</th>
-                <th>Inicio</th>
-                <th>Fin</th>
-              </tr>
-            </thead>
-            <tbody>
-              {workingHoursDraft.map((item, index) => (
-                <tr key={item.id}>
-                  <td>{dayLabel(item.dayOfWeek)}</td>
-                  <td>
-                    <input
-                      type="checkbox"
-                      checked={item.enabled}
-                      onChange={(event) =>
-                        setWorkingHoursDraft((current) =>
-                          current.map((entry, entryIndex) =>
-                            entryIndex === index
-                              ? { ...entry, enabled: event.target.checked }
-                              : entry,
-                          ),
-                        )
-                      }
-                    />
-                  </td>
-                  <td>
-                    <input
-                      type="time"
-                      value={item.startTime}
-                      onChange={(event) =>
-                        setWorkingHoursDraft((current) =>
-                          current.map((entry, entryIndex) =>
-                            entryIndex === index
-                              ? { ...entry, startTime: event.target.value }
-                              : entry,
-                          ),
-                        )
-                      }
-                      disabled={!item.enabled}
-                    />
-                  </td>
-                  <td>
-                    <input
-                      type="time"
-                      value={item.endTime}
-                      onChange={(event) =>
-                        setWorkingHoursDraft((current) =>
-                          current.map((entry, entryIndex) =>
-                            entryIndex === index
-                              ? { ...entry, endTime: event.target.value }
-                              : entry,
-                          ),
-                        )
-                      }
-                      disabled={!item.enabled}
-                    />
+          <div className="working-hours-table">
+            <table className="table table--modern">
+              <thead>
+                <tr>
+                  <th>Día</th>
+                  <th>Activo</th>
+                  <th>Inicio</th>
+                  <th>Fin</th>
+                </tr>
+              </thead>
+              <tbody>
+                {workingHoursDraft.map((item, index) => (
+                  <tr key={item.id}>
+                    <td>{dayLabel(item.dayOfWeek)}</td>
+                    <td>
+                      <input
+                        type="checkbox"
+                        checked={item.enabled}
+                        onChange={(event) =>
+                          setWorkingHoursDraft((current) =>
+                            current.map((entry, entryIndex) =>
+                              entryIndex === index
+                                ? { ...entry, enabled: event.target.checked }
+                                : entry,
+                            ),
+                          )
+                        }
+                      />
+                    </td>
+                    <td>
+                      <input
+                        type="time"
+                        value={item.startTime}
+                        onChange={(event) =>
+                          setWorkingHoursDraft((current) =>
+                            current.map((entry, entryIndex) =>
+                              entryIndex === index
+                                ? { ...entry, startTime: event.target.value }
+                                : entry,
+                            ),
+                          )
+                        }
+                        disabled={!item.enabled}
+                      />
+                    </td>
+                    <td>
+                      <input
+                        type="time"
+                        value={item.endTime}
+                        onChange={(event) =>
+                          setWorkingHoursDraft((current) =>
+                            current.map((entry, entryIndex) =>
+                              entryIndex === index
+                                ? { ...entry, endTime: event.target.value }
+                                : entry,
+                            ),
+                          )
+                        }
+                        disabled={!item.enabled}
+                      />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td colSpan={4} className="table__footer-cell">
+                    <div className="actions actions--end actions--inside-table">
+                      <button className="button button--secondary" type="button" onClick={() => void handleSaveWorkingHours()}>
+                        Guardar horarios
+                      </button>
+                    </div>
                   </td>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </tfoot>
+            </table>
+          </div>
         </Card>
       </div>
     </div>

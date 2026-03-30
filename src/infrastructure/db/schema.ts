@@ -33,6 +33,8 @@ CREATE TABLE IF NOT EXISTS appointments (
   resource_key TEXT NOT NULL DEFAULT '${DEFAULT_RESOURCE_KEY}',
   service_id TEXT NOT NULL REFERENCES services(id),
   customer_name TEXT NOT NULL,
+  customer_phone TEXT,
+  customer_email TEXT,
   customer_contact TEXT NOT NULL,
   starts_at TIMESTAMPTZ NOT NULL,
   ends_at TIMESTAMPTZ NOT NULL,
@@ -44,6 +46,33 @@ CREATE TABLE IF NOT EXISTS appointments (
   slot tstzrange GENERATED ALWAYS AS (tstzrange(starts_at, ends_at, '[)')) STORED
 );
 
+CREATE TABLE IF NOT EXISTS admin_users (
+  id TEXT PRIMARY KEY,
+  email TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  role TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS admin_sessions (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES admin_users(id) ON DELETE CASCADE,
+  session_token_hash TEXT NOT NULL UNIQUE,
+  created_at TIMESTAMPTZ NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  last_seen_at TIMESTAMPTZ NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS admin_password_reset_tokens (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES admin_users(id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL UNIQUE,
+  created_at TIMESTAMPTZ NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  used_at TIMESTAMPTZ
+);
+
 CREATE TABLE IF NOT EXISTS notification_jobs (
   id TEXT PRIMARY KEY,
   appointment_id TEXT NOT NULL REFERENCES appointments(id) ON DELETE CASCADE,
@@ -52,13 +81,39 @@ CREATE TABLE IF NOT EXISTS notification_jobs (
   payload JSONB NOT NULL,
   status TEXT NOT NULL,
   attempts INTEGER NOT NULL DEFAULT 0,
+  next_attempt_at TIMESTAMPTZ NOT NULL,
+  leased_at TIMESTAMPTZ,
+  leased_until TIMESTAMPTZ,
+  leased_by TEXT,
+  processed_at TIMESTAMPTZ,
   last_error TEXT,
   created_at TIMESTAMPTZ NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL
 );
 
+CREATE INDEX IF NOT EXISTS notification_jobs_ready_idx
+  ON notification_jobs (status, next_attempt_at, created_at);
+
 DO $$
 BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM information_schema.columns
+    WHERE table_name = 'appointments'
+      AND column_name = 'customer_phone'
+  ) THEN
+    ALTER TABLE appointments ADD COLUMN customer_phone TEXT;
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
+    FROM information_schema.columns
+    WHERE table_name = 'appointments'
+      AND column_name = 'customer_email'
+  ) THEN
+    ALTER TABLE appointments ADD COLUMN customer_email TEXT;
+  END IF;
+
   IF NOT EXISTS (
     SELECT 1
     FROM pg_constraint

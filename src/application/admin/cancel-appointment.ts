@@ -17,12 +17,18 @@ export async function cancelAppointment(
       appointmentId,
       context.clock().toISOString(),
     );
+    const service = await repositories.services.findById(cancelled.serviceId);
 
     try {
+      const now = context.clock().toISOString();
       await enqueueBookingNotification({
         repositories,
         appointment: cancelled,
         kind: "booking-cancelled",
+        now,
+        businessName: context.config.businessName,
+        supportChannel: context.config.supportChannel,
+        service,
       });
       await repositories.appointments.updateNotificationState(cancelled.id, "queued");
       cancelled.notificationState = "queued";

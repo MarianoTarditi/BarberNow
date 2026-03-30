@@ -1,8 +1,8 @@
-import { NextResponse } from "next/server";
+﻿import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { setWorkingHours } from "@/src/application/admin/set-working-hours";
-import { requireAdminAccess } from "@/src/infrastructure/http/admin-guard";
+import { requireAdminApiAccess } from "@/src/infrastructure/http/admin-guard";
 import { toErrorResponse } from "@/src/infrastructure/http/route-errors";
 import { getApplicationContext } from "@/src/lib/container";
 
@@ -28,7 +28,7 @@ const workingHoursSchema = z.object({
 
 export async function PUT(request: Request) {
   try {
-    requireAdminAccess(request);
+    await requireAdminApiAccess(request);
     const payload = workingHoursSchema.parse(await request.json());
     const items = await setWorkingHours(getApplicationContext(), payload.items);
 

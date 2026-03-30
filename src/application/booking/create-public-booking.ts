@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 
+import { ZodError } from "zod";
+
 import type { ApplicationContext } from "@/src/application/context";
 import { AppError } from "@/src/application/errors";
 import { enqueueBookingNotification } from "@/src/application/notifications/enqueue-booking-notification";
@@ -10,14 +12,10 @@ import {
   ensureDateString,
   ensureTimeString,
 } from "@/src/domain/booking/value-objects";
-
-type CreatePublicBookingInput = {
-  serviceId: string;
-  date: string;
-  startTime: string;
-  customerName: string;
-  customerContact: string;
-};
+import {
+  publicBookingPayloadSchema,
+  type PublicBookingPayloadInput,
+} from "@/src/domain/booking/public-booking-validation";
 
 function mapRepositoryError(error: unknown): never {
   if (error instanceof AppError) {
@@ -39,20 +37,31 @@ function mapRepositoryError(error: unknown): never {
 
 export async function createPublicBooking(
   context: ApplicationContext,
-  input: CreatePublicBookingInput,
+  input: PublicBookingPayloadInput,
 ) {
-  const date = ensureDateString(input.date);
-  const startTime = ensureTimeString(input.startTime);
-  const customerName = input.customerName.trim();
-  const customerContact = input.customerContact.trim();
+  let validated: PublicBookingPayloadInput;
 
-  if (!customerName || !customerContact) {
-    throw new AppError("VALIDATION_ERROR", "Nombre y contacto son obligatorios.");
+  try {
+    validated = publicBookingPayloadSchema.parse(input);
+  } catch (error) {
+    if (error instanceof ZodError) {
+      throw new AppError("VALIDATION_ERROR", "Payload inválido.", 400, {
+        validation: error.flatten(),
+      });
+    }
+
+    throw error;
   }
+
+  const date = ensureDateString(validated.date);
+  const startTime = ensureTimeString(validated.startTime);
+  const customerName = validated.customerName.trim();
+  const customerPhone = validated.customerPhone.trim();
+  const customerEmail = validated.customerEmail.trim().toLowerCase();
 
   try {
     return await context.repositories.transactions.runInTransaction(async (repositories) => {
-      const service = await repositories.services.findById(input.serviceId);
+      const service = await repositories.services.findById(validated.serviceId);
 
       if (!service || !service.enabled) {
         throw new AppError("NOT_FOUND", "Servicio no disponible.", 404);
@@ -92,7 +101,8 @@ export async function createPublicBooking(
         id: randomUUID(),
         serviceId: service.id,
         customerName,
-        customerContact,
+        customerPhone,
+        customerEmail,
         startsAt: dateTimeWithOffset(date, startTime, context.config.businessTimeOffset),
         endsAt: endDateTimeWithOffset(
           date,
@@ -108,11 +118,11 @@ export async function createPublicBooking(
       });
 
       let notification: {
-        status: "queued" | "pending";
+        status: "sent" | "pending";
         message: string;
       } = {
-        status: "queued",
-        message: `Te vamos a confirmar por ${context.config.supportChannel}.`,
+        status: "pending",
+        message: `Tu turno quedó tomado. La confirmación por ${context.config.supportChannel} está pendiente de envío.`,
       };
 
       try {
@@ -120,9 +130,18 @@ export async function createPublicBooking(
           repositories,
           appointment,
           kind: "booking-created",
+          now,
+          businessName: context.config.businessName,
+          supportChannel: context.config.supportChannel,
+          service,
         });
+
         await repositories.appointments.updateNotificationState(appointment.id, "queued");
         appointment.notificationState = "queued";
+        notification = {
+          status: "sent",
+          message: "Turno confirmado. Te vamos a enviar los detalles del turno en unos instantes.",
+        };
       } catch {
         await repositories.appointments.updateNotificationState(appointment.id, "failed");
         appointment.notificationState = "failed";

@@ -1,9 +1,9 @@
-import { NextResponse } from "next/server";
+﻿import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { cancelAppointment } from "@/src/application/admin/cancel-appointment";
 import { rescheduleAppointment } from "@/src/application/admin/reschedule-appointment";
-import { requireAdminAccess } from "@/src/infrastructure/http/admin-guard";
+import { requireAdminApiAccess } from "@/src/infrastructure/http/admin-guard";
 import { toErrorResponse } from "@/src/infrastructure/http/route-errors";
 import { getApplicationContext } from "@/src/lib/container";
 
@@ -23,7 +23,7 @@ export async function PATCH(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    requireAdminAccess(request);
+    await requireAdminApiAccess(request);
     const { id } = await params;
     const payload = patchSchema.parse(await request.json());
 

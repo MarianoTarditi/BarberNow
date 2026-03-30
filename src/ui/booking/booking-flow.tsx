@@ -4,6 +4,7 @@ import type { FormEvent } from "react";
 import { useEffect, useMemo, useState } from "react";
 
 import { formatCurrency } from "@/src/domain/booking/value-objects";
+import { publicBookingFormSchema } from "@/src/domain/booking/public-booking-validation";
 import { Card } from "@/src/ui/shared/card";
 import { Field } from "@/src/ui/shared/field";
 import { StatusBanner } from "@/src/ui/shared/status-banner";
@@ -25,15 +26,86 @@ type Slot = {
   label: string;
 };
 
+type SlotGroupKey = "morning" | "afternoon" | "night";
+
+type SlotGroup = {
+  key: SlotGroupKey;
+  label: string;
+  slots: Slot[];
+};
+
+
 type Banner =
   | { tone: "success" | "warning" | "danger"; title: string; description: string }
   | null;
+
+const DEFAULT_PHONE = "";
+const PHONE_PLACEHOLDER = "+54 11 1234-5678";
+
+type BookingFieldName =
+  | "serviceId"
+  | "date"
+  | "startTime"
+  | "customerName"
+  | "customerPhone"
+  | "customerEmail"
+  | "observations";
+
+type BookingFieldErrors = Partial<Record<BookingFieldName, string>>;
+
+type ValidationDetails = {
+  fieldErrors?: Partial<Record<BookingFieldName, string[]>>;
+  formErrors?: string[];
+};
+
+type BookingApiError = {
+  error?: string;
+  code?: string;
+  details?: ValidationDetails;
+};
 
 function getToday() {
   return new Intl.DateTimeFormat("en-CA", {
     timeZone: "America/Argentina/Buenos_Aires",
   }).format(new Date());
 }
+
+function getSlotGroupKey(slot: Slot): SlotGroupKey {
+  const hour = Number.parseInt(slot.startTime.slice(0, 2), 10);
+
+  if (hour >= 18) {
+    return "night";
+  }
+
+  if (hour >= 12) {
+    return "afternoon";
+  }
+
+  return "morning";
+}
+
+function groupSlotsByTimeOfDay(slots: Slot[]): SlotGroup[] {
+  const grouped = {
+    morning: [] as Slot[],
+    afternoon: [] as Slot[],
+    night: [] as Slot[],
+  };
+
+  [...slots]
+    .sort((left, right) => left.startTime.localeCompare(right.startTime))
+    .forEach((slot) => {
+      grouped[getSlotGroupKey(slot)].push(slot);
+    });
+
+  const groups: SlotGroup[] = [
+    { key: "morning", label: "Mañana", slots: grouped.morning },
+    { key: "afternoon", label: "Tarde", slots: grouped.afternoon },
+    { key: "night", label: "Noche", slots: grouped.night },
+  ];
+
+  return groups.filter((group) => group.slots.length > 0);
+}
+
 
 export function BookingFlow() {
   const [services, setServices] = useState<Service[]>([]);
@@ -42,7 +114,10 @@ export function BookingFlow() {
   const [slots, setSlots] = useState<Slot[]>([]);
   const [selectedTime, setSelectedTime] = useState("");
   const [customerName, setCustomerName] = useState("");
-  const [customerContact, setCustomerContact] = useState("");
+  const [customerPhone, setCustomerPhone] = useState(DEFAULT_PHONE);
+  const [customerEmail, setCustomerEmail] = useState("");
+  const [observations, setObservations] = useState("");
+  const [fieldErrors, setFieldErrors] = useState<BookingFieldErrors>({});
   const [loadingServices, setLoadingServices] = useState(true);
   const [loadingSlots, setLoadingSlots] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -119,6 +194,95 @@ export function BookingFlow() {
     [services, selectedServiceId],
   );
 
+  const groupedSlots = useMemo(() => groupSlotsByTimeOfDay(slots), [slots]);
+
+  function clearFieldError(field: BookingFieldName) {
+    setFieldErrors((current) => {
+      if (!current[field]) {
+        return current;
+      }
+
+      const next = { ...current };
+      delete next[field];
+      return next;
+    });
+  }
+
+  function setValidationErrors(nextErrors: BookingFieldErrors) {
+    setFieldErrors(nextErrors);
+  }
+
+  function getFirstFieldError(error?: string[]) {
+    return error?.[0];
+  }
+
+  function mapValidationDetails(details?: ValidationDetails) {
+    const nextErrors: BookingFieldErrors = {};
+
+    if (!details?.fieldErrors) {
+      return nextErrors;
+    }
+
+    for (const [field, errors] of Object.entries(details.fieldErrors) as [
+      BookingFieldName,
+      string[] | undefined,
+    ][]) {
+      const firstError = getFirstFieldError(errors);
+
+      if (firstError) {
+        nextErrors[field] = firstError;
+      }
+    }
+
+    return nextErrors;
+  }
+
+  function validateBookingForm() {
+    const validation = publicBookingFormSchema.safeParse({
+      serviceId: selectedServiceId,
+      date,
+      startTime: selectedTime,
+      customerName,
+      customerPhone,
+      customerEmail,
+      observations,
+    });
+
+    const nextErrors: BookingFieldErrors = {};
+
+    if (!validation.success) {
+      const fieldErrors = validation.error.flatten().fieldErrors;
+      nextErrors.serviceId = getFirstFieldError(fieldErrors.serviceId);
+      nextErrors.date = getFirstFieldError(fieldErrors.date);
+      nextErrors.startTime = getFirstFieldError(fieldErrors.startTime);
+      nextErrors.customerName = getFirstFieldError(fieldErrors.customerName);
+      nextErrors.customerPhone = getFirstFieldError(fieldErrors.customerPhone);
+      nextErrors.customerEmail = getFirstFieldError(fieldErrors.customerEmail);
+      nextErrors.observations = getFirstFieldError(fieldErrors.observations);
+    }
+
+    if (!selectedService) {
+      nextErrors.serviceId = "Elegí un servicio disponible.";
+    }
+
+    if (!slots.some((slot) => slot.startTime === selectedTime)) {
+      nextErrors.startTime = "Elegí un horario disponible.";
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setValidationErrors(nextErrors);
+      setBanner({
+        tone: "warning",
+        title: "Revisá los datos",
+        description: "Hay campos obligatorios o inválidos. Mirá los mensajes marcados en rojo.",
+      });
+      return null;
+    }
+
+    setFieldErrors({});
+    return validation.data;
+  }
+
   async function refreshAvailability(serviceId: string) {
     const params = new URLSearchParams({
       serviceId,
@@ -132,12 +296,8 @@ export function BookingFlow() {
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
-    if (!selectedService || !selectedTime) {
-      setBanner({
-        tone: "warning",
-        title: "Te falta elegir un slot",
-        description: "Primero seleccioná servicio y horario. Después sí, cerramos la reserva.",
-      });
+    const validated = validateBookingForm();
+    if (!validated) {
       return;
     }
 
@@ -150,19 +310,58 @@ export function BookingFlow() {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          serviceId: selectedService.id,
-          date,
-          startTime: selectedTime,
-          customerName,
-          customerContact,
+          serviceId: validated.serviceId,
+          date: validated.date,
+          startTime: validated.startTime,
+          customerName: validated.customerName,
+          customerPhone: validated.customerPhone,
+          customerEmail: validated.customerEmail,
+          observations: validated.observations,
         }),
       });
-      const payload = (await response.json()) as {
+      const payload = (await response.json()) as BookingApiError & {
         notification?: { status: string; message: string };
-        error?: string;
       };
 
       if (!response.ok) {
+        if (response.status === 400 && payload.details) {
+          setFieldErrors(mapValidationDetails(payload.details));
+          setBanner({
+            tone: "warning",
+            title: "Revisá los datos",
+            description:
+              payload.error ?? "Hay campos obligatorios o inválidos. Corregí lo marcado en rojo.",
+          });
+          return;
+        }
+
+        if (response.status === 409 && payload.code === "SLOT_UNAVAILABLE") {
+          setFieldErrors((current) => ({
+            ...current,
+            startTime: payload.error ?? "Elegí otro horario disponible.",
+          }));
+          setBanner({
+            tone: "warning",
+            title: "Horario no disponible",
+            description:
+              payload.error ?? "Ese horario ya no está disponible. Elegí otro y seguimos.",
+          });
+          return;
+        }
+
+        if (response.status === 404 && payload.code === "NOT_FOUND") {
+          setFieldErrors((current) => ({
+            ...current,
+            serviceId: payload.error ?? "Elegí un servicio disponible.",
+          }));
+          setBanner({
+            tone: "warning",
+            title: "Servicio no disponible",
+            description: payload.error ?? "Ese servicio ya no está disponible.",
+          });
+          return;
+        }
+
         throw new Error(payload.error ?? "No pude confirmar el turno.");
       }
 
@@ -174,9 +373,11 @@ export function BookingFlow() {
           "Tu reserva ya quedó tomada. Si el mail tarda, el turno igual existe.",
       });
       setCustomerName("");
-      setCustomerContact("");
+      setCustomerPhone(DEFAULT_PHONE);
+      setCustomerEmail("");
+      setObservations("");
       setSelectedTime("");
-      await refreshAvailability(selectedService.id);
+      await refreshAvailability(validated.serviceId);
     } catch (error) {
       setBanner({
         tone: "danger",
@@ -189,13 +390,12 @@ export function BookingFlow() {
   }
 
   return (
-    <div className="stack">
+    <div className="stack booking-flow" id="reservar">
       <section className="section-heading">
         <div>
           <p className="eyebrow">Reserva express</p>
           <h2>Elegí servicio, fecha y horario</h2>
         </div>
-        <p className="muted">Sin registro obligatorio. Bien simple, como tiene que ser.</p>
       </section>
 
       {banner ? (
@@ -219,14 +419,18 @@ export function BookingFlow() {
                   key={service.id}
                   interactive
                   active={selectedServiceId === service.id}
-                  onClick={() => setSelectedServiceId(service.id)}
+                  onClick={() => {
+                    setSelectedServiceId(service.id);
+                    clearFieldError("serviceId");
+                    clearFieldError("startTime");
+                  }}
                 >
                   <div className="stack">
                     <div>
                       <strong>{service.name}</strong>
                       <p className="muted">{service.description}</p>
                     </div>
-                    <div className="appointment__meta">
+                    <div className="appointment__meta appointment__meta--success">
                       <span>{service.durationMinutes} min</span>
                       <span>{formatCurrency(service.referencePrice)}</span>
                     </div>
@@ -234,6 +438,7 @@ export function BookingFlow() {
                 </Card>
               ))}
             </div>
+            {fieldErrors.serviceId ? <small className="field__error">{fieldErrors.serviceId}</small> : null}
           </Card>
 
           <Card>
@@ -252,21 +457,28 @@ export function BookingFlow() {
             <div className="stack">
               {loadingSlots ? <p className="muted">Buscando horarios...</p> : null}
               {!loadingSlots && slots.length === 0 ? (
-                <p className="muted">No hay slots para ese día. Probá con otra fecha.</p>
+                <p className="muted">No hay turnos para ese día. Probá con otra fecha.</p>
               ) : null}
-              <div className="slot-grid">
-                {slots.map((slot) => (
-                  <button
-                    key={slot.startsAt}
-                    type="button"
-                    className={`slot-button ${selectedTime === slot.startTime ? "is-active" : ""}`}
-                    onClick={() => setSelectedTime(slot.startTime)}
-                  >
-                    <strong>{slot.startTime}</strong>
-                    <small>{slot.endTime}</small>
-                  </button>
-                ))}
-              </div>
+              {groupedSlots.map((group) => (
+                <section className="stack slot-group" key={group.key}>
+                  <div className="section-heading slot-group__heading">
+                    <h4>{group.label}</h4>
+                    <span className="pill">{group.slots.length}</span>
+                  </div>
+                  <div className="slot-grid slot-grid--dense">
+                    {group.slots.map((slot) => (
+                      <button
+                        key={slot.startsAt}
+                        type="button"
+                        className={`slot-button ${selectedTime === slot.startTime ? "is-active" : ""}`}
+                        onClick={() => setSelectedTime(slot.startTime)}
+                      >
+                        <strong>{slot.startTime}</strong>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              ))}
             </div>
           </Card>
         </div>
@@ -276,27 +488,74 @@ export function BookingFlow() {
             <h3>3. Confirmá tus datos</h3>
             <span className="pill">{selectedTime || "Sin horario"}</span>
           </div>
-          <form className="stack" onSubmit={handleSubmit}>
-            <Field label="Nombre y apellido">
+          <form className="stack" noValidate onSubmit={handleSubmit}>
+            <Field label="Nombre y apellido" required error={fieldErrors.customerName}>
               <input
                 value={customerName}
-                onChange={(event) => setCustomerName(event.target.value)}
-                placeholder="Ej: Juan Pérez"
+                onChange={(event) => {
+                  setCustomerName(event.target.value);
+                  clearFieldError("customerName");
+                }}
+                placeholder="Juan Pérez"
+                required
+                aria-invalid={Boolean(fieldErrors.customerName)}
               />
             </Field>
-            <Field label="Contacto" hint="Email o WhatsApp.">
+            <Field label="Teléfono" required error={fieldErrors.customerPhone}>
               <input
-                value={customerContact}
-                onChange={(event) => setCustomerContact(event.target.value)}
-                placeholder="mail@ejemplo.com / +54..."
+                value={customerPhone}
+                onChange={(event) => {
+                  setCustomerPhone(event.target.value);
+                  clearFieldError("customerPhone");
+                }}
+                placeholder={PHONE_PLACEHOLDER}
+                required
+                inputMode="tel"
+                autoComplete="tel"
+                aria-label="Teléfono"
+                aria-invalid={Boolean(fieldErrors.customerPhone)}
               />
             </Field>
+            <Field label="Email" required error={fieldErrors.customerEmail}>
+              <input
+                type="email"
+                value={customerEmail}
+                onChange={(event) => {
+                  setCustomerEmail(event.target.value);
+                  clearFieldError("customerEmail");
+                }}
+                placeholder="mail@ejemplo.com"
+                required
+                aria-invalid={Boolean(fieldErrors.customerEmail)}
+              />
+            </Field>
+            <Field label="Observaciones" error={fieldErrors.observations}>
+              <textarea
+                value={observations}
+                onChange={(event) => {
+                  setObservations(event.target.value);
+                  clearFieldError("observations");
+                }}
+                placeholder="Escribe aquí la información que consideres relevante para tu turno."
+                rows={4}
+                aria-invalid={Boolean(fieldErrors.observations)}
+              />
+            </Field>
+            <small className="muted">
+              Al agendar, estás aceptando recibir e-mails de Contacto.
+            </small>
             <Card className="stack">
               <strong>Resumen</strong>
               <div className="appointment__meta">
-                <span>{selectedService?.name ?? "Sin servicio"}</span>
-                <span>{date || "Sin fecha"}</span>
-                <span>{selectedTime || "Sin hora"}</span>
+                <span>
+                  <strong>{selectedService?.name ?? "Sin servicio"}</strong>
+                </span>
+                <span>
+                  <strong>{date || "Sin fecha"}</strong>
+                </span>
+                <span>
+                  <strong>{selectedTime || "Sin hora"}</strong>
+                </span>
               </div>
             </Card>
             <button className="button" type="submit" disabled={submitting}>

@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 
 import "@/app/globals.css";
 import { env } from "@/src/lib/env";
+import { Topbar } from "@/src/ui/layout/topbar";
 
 export const metadata: Metadata = {
   title: `${env.businessName} | Turnos online`,
@@ -17,17 +18,7 @@ export default function RootLayout({
     <html lang="es">
       <body>
         <div className="shell">
-          <header className="topbar">
-            <div>
-              <p className="eyebrow">MVP de reservas</p>
-              <h1>{env.businessName}</h1>
-            </div>
-            <nav className="topbar__nav">
-              <a href="/">Inicio</a>
-              <a href="/book">Reservar</a>
-              <a href="/admin">Agenda</a>
-            </nav>
-          </header>
+          <Topbar businessName={env.businessName} />
           <main className="page">{children}</main>
         </div>
       </body>

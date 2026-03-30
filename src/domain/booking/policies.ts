@@ -106,6 +106,7 @@ export function calculateAvailableSlots(input: AvailabilityInput): BookingSlot[]
   }
 
   const slots: BookingSlot[] = [];
+  const slotStepMinutes = input.service.durationMinutes;
 
   for (const window of windows) {
     const windowStart = timeToMinutes(window.startTime);
@@ -114,7 +115,7 @@ export function calculateAvailableSlots(input: AvailabilityInput): BookingSlot[]
     for (
       let cursor = windowStart;
       cursor + input.service.durationMinutes <= windowEnd;
-      cursor += input.slotIntervalMinutes
+      cursor += slotStepMinutes
     ) {
       const startTime = addMinutes("00:00", cursor);
       const endTime = addMinutes(startTime, input.service.durationMinutes);

@@ -8,7 +8,7 @@ type InMemoryStore = {
 
 declare global {
   // eslint-disable-next-line no-var
-  var __barbwenow_store__: InMemoryStore | undefined;
+  var __barbernow_store__: InMemoryStore | undefined;
 }
 
 export function createInMemoryStore(seedState?: SeedState): InMemoryStore {
@@ -21,9 +21,9 @@ export function createInMemoryStore(seedState?: SeedState): InMemoryStore {
 }
 
 export function getInMemoryStore(): InMemoryStore {
-  if (!globalThis.__barbwenow_store__) {
-    globalThis.__barbwenow_store__ = createInMemoryStore();
+  if (!globalThis.__barbernow_store__) {
+    globalThis.__barbernow_store__ = createInMemoryStore();
   }
 
-  return globalThis.__barbwenow_store__;
+  return globalThis.__barbernow_store__;
 }

@@ -68,7 +68,8 @@ export async function createAppointment(
       id: randomUUID(),
       serviceId: service.id,
       customerName,
-      customerContact,
+      customerPhone: customerContact,
+      customerEmail: customerContact,
       startsAt: dateTimeWithOffset(date, startTime, context.config.businessTimeOffset),
       endsAt: endDateTimeWithOffset(
         date,
@@ -88,6 +89,10 @@ export async function createAppointment(
         repositories,
         appointment,
         kind: "booking-created",
+        now,
+        businessName: context.config.businessName,
+        supportChannel: context.config.supportChannel,
+        service,
       });
       await repositories.appointments.updateNotificationState(appointment.id, "queued");
       appointment.notificationState = "queued";

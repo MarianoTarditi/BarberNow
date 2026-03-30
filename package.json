@@ -1,15 +1,17 @@
 {
-  "name": "barbwenow",
+  "name": "barbernow",
   "version": "0.1.0",
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "dev:full": "node scripts/dev-full.mjs",
     "build": "next build",
     "start": "next start",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
-    "seed": "tsx src/infrastructure/db/seed.ts"
+    "seed": "tsx src/infrastructure/db/seed.ts",
+    "worker:notifications": "tsx src/infrastructure/workers/run-notification-worker.ts"
   },
   "dependencies": {
     "next": "^15.0.0",

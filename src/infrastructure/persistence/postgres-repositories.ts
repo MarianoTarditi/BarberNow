@@ -2,6 +2,9 @@ import type { Pool, PoolClient } from "pg";
 
 import { AppError } from "@/src/application/errors";
 import type {
+  AdminPasswordResetToken,
+  AdminSession,
+  AdminUser,
   Appointment,
   AppointmentStatus,
   BlockedPeriod,
@@ -51,16 +54,80 @@ function mapBlock(row: Record<string, unknown>): BlockedPeriod {
 }
 
 function mapAppointment(row: Record<string, unknown>): Appointment {
+  const legacyContact = String(row.customer_contact);
+  const customerPhone =
+    row.customer_phone === null || row.customer_phone === undefined
+      ? legacyContact
+      : String(row.customer_phone);
+  const customerEmail =
+    row.customer_email === null || row.customer_email === undefined
+      ? legacyContact
+      : String(row.customer_email);
+
   return {
     id: String(row.id),
     serviceId: String(row.service_id),
     customerName: String(row.customer_name),
-    customerContact: String(row.customer_contact),
+    customerPhone,
+    customerEmail,
     startsAt: new Date(String(row.starts_at)).toISOString(),
     endsAt: new Date(String(row.ends_at)).toISOString(),
     status: String(row.status) as AppointmentStatus,
     source: String(row.source) as Appointment["source"],
     notificationState: String(row.notification_state) as Appointment["notificationState"],
+    createdAt: new Date(String(row.created_at)).toISOString(),
+    updatedAt: new Date(String(row.updated_at)).toISOString(),
+  };
+}
+
+function mapAdminUser(row: Record<string, unknown>): AdminUser {
+  return {
+    id: String(row.id),
+    email: String(row.email),
+    passwordHash: String(row.password_hash),
+    role: String(row.role) as AdminUser["role"],
+    createdAt: new Date(String(row.created_at)).toISOString(),
+    updatedAt: new Date(String(row.updated_at)).toISOString(),
+  };
+}
+
+function mapAdminSession(row: Record<string, unknown>): AdminSession {
+  return {
+    id: String(row.id),
+    userId: String(row.user_id),
+    sessionTokenHash: String(row.session_token_hash),
+    createdAt: new Date(String(row.created_at)).toISOString(),
+    expiresAt: new Date(String(row.expires_at)).toISOString(),
+    lastSeenAt: new Date(String(row.last_seen_at)).toISOString(),
+  };
+}
+
+function mapAdminPasswordResetToken(row: Record<string, unknown>): AdminPasswordResetToken {
+  return {
+    id: String(row.id),
+    userId: String(row.user_id),
+    tokenHash: String(row.token_hash),
+    createdAt: new Date(String(row.created_at)).toISOString(),
+    expiresAt: new Date(String(row.expires_at)).toISOString(),
+    usedAt: row.used_at ? new Date(String(row.used_at)).toISOString() : null,
+  };
+}
+
+function mapNotificationJob(row: Record<string, unknown>): NotificationJob {
+  return {
+    id: String(row.id),
+    appointmentId: String(row.appointment_id),
+    recipient: String(row.recipient),
+    kind: String(row.kind) as NotificationJob["kind"],
+    payload: row.payload as Record<string, unknown>,
+    status: String(row.status) as NotificationJobStatus,
+    attempts: Number(row.attempts),
+    nextAttemptAt: new Date(String(row.next_attempt_at)).toISOString(),
+    leasedAt: row.leased_at ? new Date(String(row.leased_at)).toISOString() : null,
+    leasedUntil: row.leased_until ? new Date(String(row.leased_until)).toISOString() : null,
+    leasedBy: (row.leased_by as string | null) ?? null,
+    processedAt: row.processed_at ? new Date(String(row.processed_at)).toISOString() : null,
+    lastError: (row.last_error as string | null) ?? null,
     createdAt: new Date(String(row.created_at)).toISOString(),
     updatedAt: new Date(String(row.updated_at)).toISOString(),
   };
@@ -117,6 +184,27 @@ function createCollection(db: Queryable): RepositoryCollection {
         );
 
         return mapService(result.rows[0]);
+      },
+      async delete(id: string) {
+        try {
+          const result = await db.query("DELETE FROM services WHERE id = $1 RETURNING id", [id]);
+
+          if (!result.rows[0]) {
+            throw new AppError("NOT_FOUND", "Servicio inexistente.", 404);
+          }
+        } catch (error) {
+          const candidate = error as { code?: string };
+
+          if (candidate?.code === "23503") {
+            throw new AppError(
+              "SERVICE_IN_USE",
+              "No podés borrar un servicio que ya tiene turnos asociados.",
+              409,
+            );
+          }
+
+          throw error;
+        }
       },
     },
     workingHours: {
@@ -192,10 +280,7 @@ function createCollection(db: Queryable): RepositoryCollection {
         return result.rows.map(mapAppointment);
       },
       async findById(id: string) {
-        const result = await db.query(
-          "SELECT * FROM appointments WHERE id = $1 LIMIT 1",
-          [id],
-        );
+        const result = await db.query("SELECT * FROM appointments WHERE id = $1 LIMIT 1", [id]);
         return result.rows[0] ? mapAppointment(result.rows[0]) : null;
       },
       async create(appointment: Appointment) {
@@ -207,6 +292,8 @@ function createCollection(db: Queryable): RepositoryCollection {
               resource_key,
               service_id,
               customer_name,
+              customer_phone,
+              customer_email,
               customer_contact,
               starts_at,
               ends_at,
@@ -216,7 +303,7 @@ function createCollection(db: Queryable): RepositoryCollection {
               created_at,
               updated_at
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
             RETURNING *
             `,
             [
@@ -224,7 +311,9 @@ function createCollection(db: Queryable): RepositoryCollection {
               DEFAULT_RESOURCE_KEY,
               appointment.serviceId,
               appointment.customerName,
-              appointment.customerContact,
+              appointment.customerPhone,
+              appointment.customerEmail,
+              appointment.customerEmail,
               appointment.startsAt,
               appointment.endsAt,
               appointment.status,
@@ -306,6 +395,133 @@ function createCollection(db: Queryable): RepositoryCollection {
         );
       },
     },
+    adminUsers: {
+      async findByEmail(email: string) {
+        const result = await db.query(
+          "SELECT * FROM admin_users WHERE email = $1 LIMIT 1",
+          [email.trim().toLowerCase()],
+        );
+        return result.rows[0] ? mapAdminUser(result.rows[0]) : null;
+      },
+      async findById(id: string) {
+        const result = await db.query("SELECT * FROM admin_users WHERE id = $1 LIMIT 1", [id]);
+        return result.rows[0] ? mapAdminUser(result.rows[0]) : null;
+      },
+      async upsert(user: AdminUser) {
+        const result = await db.query(
+          `
+          INSERT INTO admin_users (id, email, password_hash, role, created_at, updated_at)
+          VALUES ($1, $2, $3, $4, $5, $6)
+          ON CONFLICT (email) DO UPDATE SET
+            password_hash = EXCLUDED.password_hash,
+            role = EXCLUDED.role,
+            updated_at = EXCLUDED.updated_at
+          RETURNING *
+          `,
+          [user.id, user.email, user.passwordHash, user.role, user.createdAt, user.updatedAt],
+        );
+
+        return mapAdminUser(result.rows[0]);
+      },
+      async updatePasswordHash(id: string, passwordHash: string, updatedAt: string) {
+        await db.query(
+          `
+          UPDATE admin_users
+          SET password_hash = $2, updated_at = $3::timestamptz
+          WHERE id = $1
+          `,
+          [id, passwordHash, updatedAt],
+        );
+      },
+    },
+    adminSessions: {
+      async create(session: AdminSession) {
+        const result = await db.query(
+          `
+          INSERT INTO admin_sessions (id, user_id, session_token_hash, created_at, expires_at, last_seen_at)
+          VALUES ($1, $2, $3, $4, $5, $6)
+          RETURNING *
+          `,
+          [
+            session.id,
+            session.userId,
+            session.sessionTokenHash,
+            session.createdAt,
+            session.expiresAt,
+            session.lastSeenAt,
+          ],
+        );
+
+        return mapAdminSession(result.rows[0]);
+      },
+      async findByTokenHash(sessionTokenHash: string) {
+        const result = await db.query(
+          `
+          SELECT *
+          FROM admin_sessions
+          WHERE session_token_hash = $1
+            AND expires_at > NOW()
+          LIMIT 1
+          `,
+          [sessionTokenHash],
+        );
+
+        return result.rows[0] ? mapAdminSession(result.rows[0]) : null;
+      },
+      async deleteByTokenHash(sessionTokenHash: string) {
+        await db.query("DELETE FROM admin_sessions WHERE session_token_hash = $1", [sessionTokenHash]);
+      },
+      async deleteByUserId(userId: string) {
+        await db.query("DELETE FROM admin_sessions WHERE user_id = $1", [userId]);
+      },
+      async deleteExpired(now: string) {
+        await db.query("DELETE FROM admin_sessions WHERE expires_at <= $1::timestamptz", [now]);
+      },
+      async touch(id: string, lastSeenAt: string) {
+        await db.query(
+          "UPDATE admin_sessions SET last_seen_at = $2 WHERE id = $1",
+          [id, lastSeenAt],
+        );
+      },
+    },
+    adminPasswordResetTokens: {
+      async create(token: AdminPasswordResetToken) {
+        const result = await db.query(
+          `
+          INSERT INTO admin_password_reset_tokens (id, user_id, token_hash, created_at, expires_at, used_at)
+          VALUES ($1, $2, $3, $4, $5, $6)
+          RETURNING *
+          `,
+          [token.id, token.userId, token.tokenHash, token.createdAt, token.expiresAt, token.usedAt],
+        );
+
+        return mapAdminPasswordResetToken(result.rows[0]);
+      },
+      async consumeByTokenHash(tokenHash: string, usedAt: string) {
+        const result = await db.query(
+          `
+          UPDATE admin_password_reset_tokens
+          SET used_at = $2::timestamptz
+          WHERE token_hash = $1
+            AND used_at IS NULL
+            AND expires_at > $2::timestamptz
+          RETURNING *
+          `,
+          [tokenHash, usedAt],
+        );
+
+        return result.rows[0] ? mapAdminPasswordResetToken(result.rows[0]) : null;
+      },
+      async deleteByUserId(userId: string) {
+        await db.query("DELETE FROM admin_password_reset_tokens WHERE user_id = $1", [userId]);
+      },
+      async deleteExpired(now: string) {
+        await db.query(
+          "DELETE FROM admin_password_reset_tokens WHERE expires_at <= $1::timestamptz OR used_at IS NOT NULL",
+          [now],
+        );
+      },
+    },
     notifications: {
       async enqueue(job: NotificationJob) {
         const result = await db.query(
@@ -318,11 +534,16 @@ function createCollection(db: Queryable): RepositoryCollection {
             payload,
             status,
             attempts,
+            next_attempt_at,
+            leased_at,
+            leased_until,
+            leased_by,
+            processed_at,
             last_error,
             created_at,
             updated_at
           )
-          VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10)
+          VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
           RETURNING *
           `,
           [
@@ -333,33 +554,119 @@ function createCollection(db: Queryable): RepositoryCollection {
             JSON.stringify(job.payload),
             job.status,
             job.attempts,
+            job.nextAttemptAt,
+            job.leasedAt,
+            job.leasedUntil,
+            job.leasedBy,
+            job.processedAt,
             job.lastError,
             job.createdAt,
             job.updatedAt,
           ],
         );
 
-        return {
-          id: String(result.rows[0].id),
-          appointmentId: String(result.rows[0].appointment_id),
-          recipient: String(result.rows[0].recipient),
-          kind: String(result.rows[0].kind) as NotificationJob["kind"],
-          payload: result.rows[0].payload as Record<string, unknown>,
-          status: String(result.rows[0].status) as NotificationJobStatus,
-          attempts: Number(result.rows[0].attempts),
-          lastError: (result.rows[0].last_error as string | null) ?? null,
-          createdAt: new Date(String(result.rows[0].created_at)).toISOString(),
-          updatedAt: new Date(String(result.rows[0].updated_at)).toISOString(),
-        };
+        return mapNotificationJob(result.rows[0]);
       },
-      async markStatus(id, status, lastError = null) {
+      async claimById(id, workerId, now, leaseUntil) {
+        const result = await db.query(
+          `
+          UPDATE notification_jobs
+          SET
+            status = 'processing',
+            attempts = attempts + 1,
+            leased_at = $3::timestamptz,
+            leased_until = $4::timestamptz,
+            leased_by = $2,
+            updated_at = $3::timestamptz
+          WHERE id = $1
+            AND status = 'queued'
+            AND next_attempt_at <= $3::timestamptz
+            AND (leased_until IS NULL OR leased_until < $3::timestamptz)
+          RETURNING *
+          `,
+          [id, workerId, now, leaseUntil],
+        );
+
+        return result.rows[0] ? mapNotificationJob(result.rows[0]) : null;
+      },
+      async claimReady(limit, workerId, now, leaseUntil) {
+        const result = await db.query(
+          `
+          WITH claimable AS (
+            SELECT id
+            FROM notification_jobs
+            WHERE status = 'queued'
+              AND next_attempt_at <= $1::timestamptz
+              AND (leased_until IS NULL OR leased_until < $1::timestamptz)
+            ORDER BY next_attempt_at ASC, created_at ASC
+            LIMIT $2
+            FOR UPDATE SKIP LOCKED
+          )
+          UPDATE notification_jobs AS jobs
+          SET
+            status = 'processing',
+            attempts = jobs.attempts + 1,
+            leased_at = $1::timestamptz,
+            leased_until = $4::timestamptz,
+            leased_by = $3,
+            updated_at = $1::timestamptz
+          WHERE jobs.id IN (SELECT id FROM claimable)
+          RETURNING jobs.*
+          `,
+          [now, limit, workerId, leaseUntil],
+        );
+
+        return result.rows.map(mapNotificationJob);
+      },
+      async markSent(id, now) {
         await db.query(
           `
           UPDATE notification_jobs
-          SET status = $2, last_error = $3, updated_at = NOW()
+          SET
+            status = 'sent',
+            processed_at = $2::timestamptz,
+            leased_at = NULL,
+            leased_until = NULL,
+            leased_by = NULL,
+            last_error = NULL,
+            updated_at = $2::timestamptz
           WHERE id = $1
           `,
-          [id, status, lastError],
+          [id, now],
+        );
+      },
+      async reschedule(id, nextAttemptAt, error, now) {
+        await db.query(
+          `
+          UPDATE notification_jobs
+          SET
+            status = 'queued',
+            next_attempt_at = $2::timestamptz,
+            leased_at = NULL,
+            leased_until = NULL,
+            leased_by = NULL,
+            last_error = $3,
+            updated_at = $4::timestamptz
+          WHERE id = $1
+          `,
+          [id, nextAttemptAt, error, now],
+        );
+      },
+      async markFailed(id, error, now) {
+        await db.query(
+          `
+          UPDATE notification_jobs
+          SET
+            status = 'failed',
+            processed_at = $3::timestamptz,
+            leased_at = NULL,
+            leased_until = NULL,
+            leased_by = NULL,
+            last_error = $2,
+            updated_at = $3::timestamptz
+          WHERE id = $1
+          `,
+          [id, error, now],
         );
       },
     },

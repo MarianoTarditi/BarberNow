@@ -3,6 +3,7 @@ import type { DayOfWeek } from "@/src/domain/booking/value-objects";
 export type AppointmentStatus = "confirmed" | "cancelled";
 export type NotificationState = "not_requested" | "queued" | "failed" | "sent";
 export type AppointmentSource = "public" | "admin";
+export type AdminRole = "owner";
 
 export type Service = {
   id: string;
@@ -33,7 +34,8 @@ export type Appointment = {
   id: string;
   serviceId: string;
   customerName: string;
-  customerContact: string;
+  customerPhone: string;
+  customerEmail: string;
   startsAt: string;
   endsAt: string;
   status: AppointmentStatus;
@@ -43,12 +45,39 @@ export type Appointment = {
   updatedAt: string;
 };
 
+export type AdminUser = {
+  id: string;
+  email: string;
+  passwordHash: string;
+  role: AdminRole;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type AdminSession = {
+  id: string;
+  userId: string;
+  sessionTokenHash: string;
+  createdAt: string;
+  expiresAt: string;
+  lastSeenAt: string;
+};
+
+export type AdminPasswordResetToken = {
+  id: string;
+  userId: string;
+  tokenHash: string;
+  createdAt: string;
+  expiresAt: string;
+  usedAt: string | null;
+};
+
 export type NotificationJobKind =
   | "booking-created"
   | "booking-rescheduled"
   | "booking-cancelled";
 
-export type NotificationJobStatus = "pending" | "sent" | "failed";
+export type NotificationJobStatus = "queued" | "processing" | "sent" | "failed";
 
 export type NotificationJob = {
   id: string;
@@ -58,6 +87,11 @@ export type NotificationJob = {
   payload: Record<string, unknown>;
   status: NotificationJobStatus;
   attempts: number;
+  nextAttemptAt: string;
+  leasedAt: string | null;
+  leasedUntil: string | null;
+  leasedBy: string | null;
+  processedAt: string | null;
   lastError: string | null;
   createdAt: string;
   updatedAt: string;

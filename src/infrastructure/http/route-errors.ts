@@ -1,5 +1,5 @@
+﻿import { NextResponse } from "next/server";
 import { ZodError } from "zod";
-import { NextResponse } from "next/server";
 
 import { AppError } from "@/src/application/errors";
 

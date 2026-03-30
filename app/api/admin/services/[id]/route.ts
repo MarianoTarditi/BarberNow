@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
+import { deleteService } from "@/src/application/admin/delete-service";
 import { upsertService } from "@/src/application/admin/upsert-service";
-import { requireAdminAccess } from "@/src/infrastructure/http/admin-guard";
+import { requireAdminApiAccess } from "@/src/infrastructure/http/admin-guard";
 import { toErrorResponse } from "@/src/infrastructure/http/route-errors";
 import { getApplicationContext } from "@/src/lib/container";
 
@@ -19,7 +20,7 @@ export async function PUT(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    requireAdminAccess(request);
+    await requireAdminApiAccess(request);
     const payload = serviceSchema.parse(await request.json());
     const { id } = await params;
     const service = await upsertService(getApplicationContext(), {
@@ -28,6 +29,21 @@ export async function PUT(
     });
 
     return NextResponse.json({ service });
+  } catch (error) {
+    return toErrorResponse(error);
+  }
+}
+
+export async function DELETE(
+  request: Request,
+  { params }: { params: Promise<{ id: string }> },
+) {
+  try {
+    await requireAdminApiAccess(request);
+    const { id } = await params;
+    await deleteService(getApplicationContext(), id);
+
+    return NextResponse.json({ ok: true });
   } catch (error) {
     return toErrorResponse(error);
   }

@@ -1,38 +1,46 @@
-import { randomUUID } from "node:crypto";
-
-import type { Appointment } from "@/src/domain/booking/entities";
+import { buildBookingNotificationPayload } from "@/src/application/notifications/booking-notification-payload";
+import type { Appointment, Service } from "@/src/domain/booking/entities";
 import type { RepositoryCollection } from "@/src/domain/booking/repositories";
+import { createQueuedNotificationJob } from "@/src/application/notifications/process-notification-jobs";
 
 type EnqueueBookingNotificationInput = {
   repositories: RepositoryCollection;
   appointment: Appointment;
   kind: "booking-created" | "booking-rescheduled" | "booking-cancelled";
+  now: string;
+  businessName: string;
+  supportChannel: string;
+  service?: Pick<Service, "name" | "description" | "durationMinutes" | "referencePrice"> | null;
 };
 
 export async function enqueueBookingNotification({
   repositories,
   appointment,
   kind,
+  now,
+  businessName,
+  supportChannel,
+  service,
 }: EnqueueBookingNotificationInput) {
-  const now = new Date().toISOString();
+  const recipient = appointment.customerEmail;
 
-  return repositories.notifications.enqueue({
-    id: randomUUID(),
-    appointmentId: appointment.id,
-    recipient: appointment.customerContact,
-    kind,
-    payload: {
+  if (!recipient) {
+    throw new Error("NOTIFICATION_RECIPIENT_REQUIRED");
+  }
+
+  return repositories.notifications.enqueue(
+    createQueuedNotificationJob({
       appointmentId: appointment.id,
-      customerName: appointment.customerName,
-      customerContact: appointment.customerContact,
-      startsAt: appointment.startsAt,
-      endsAt: appointment.endsAt,
+      recipient,
       kind,
-    },
-    status: "pending",
-    attempts: 0,
-    lastError: null,
-    createdAt: now,
-    updatedAt: now,
-  });
+      payload: buildBookingNotificationPayload({
+        appointment,
+        kind,
+        businessName,
+        supportChannel,
+        service,
+      }),
+      now,
+    }),
+  );
 }
